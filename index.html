@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pokémon Cards → Xteink X4 PDF</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  :root{--bg:#0f1115;--panel:#171a21;--line:#262b35;--fg:#e9ecf2;--mut:#8b93a4;--acc:#4c8dff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+  .wrap{max-width:640px;margin:0 auto;padding:16px 16px 48px}
+  h1{margin:0 0 4px;font-size:19px}
+  .sub{margin:0 0 16px;color:var(--mut);font-size:13px}
+  #drop{border:2px dashed var(--line);border-radius:14px;padding:26px 16px;text-align:center;color:var(--mut);cursor:pointer;background:var(--panel)}
+  #drop.hot{border-color:var(--acc);color:var(--fg)}
+  #drop b{color:var(--fg);display:block;font-size:16px;margin-bottom:4px}
+  button{border:0;border-radius:10px;padding:11px 16px;font:600 15px/1 inherit;background:#232936;color:var(--fg);cursor:pointer}
+  button:active{transform:translateY(1px)}
+  button.primary{background:var(--acc);color:#08121f;width:100%;padding:15px;font-size:16px;margin-top:14px}
+  button[disabled]{opacity:.5;cursor:not-allowed}
+  fieldset{border:1px solid var(--line);border-radius:12px;margin:14px 0 0;padding:10px 14px}
+  legend{color:var(--mut);font-size:12px;padding:0 6px}
+  label.opt{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;font-size:14px}
+  select,input[type=text],input[type=number]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit}
+  input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+  #list{list-style:none;margin:12px 0 0;padding:0;max-height:38vh;overflow:auto;border:1px solid var(--line);border-radius:12px}
+  #list li{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);font-size:13px}
+  #list li:last-child{border-bottom:0}
+  #list .n{color:var(--mut);min-width:2.6em;text-align:right;font-variant-numeric:tabular-nums}
+  #list .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #list .x{background:none;color:var(--mut);padding:4px 8px;font-size:15px}
+  progress{width:100%;height:10px;margin-top:12px;accent-color:var(--acc)}
+  #status{color:var(--mut);font-size:13px;margin-top:6px;min-height:1.2em}
+  #out a{display:block;margin-top:12px;text-align:center;background:#1b3a2b;border:1px solid #2f6b4c;color:#a6f0c6;padding:13px;border-radius:10px;text-decoration:none;font-weight:600}
+  .hint{color:var(--mut);font-size:12px;margin-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Pokémon cards → Xteink X4 PDF</h1>
+  <p class="sub">480 × 800 px pages (3:5), one card per page, centred and scaled to fit.</p>
+
+  <div id="drop" tabindex="0" role="button"><b>Add card images</b>tap to pick JPGs, or drop files here</div>
+  <input id="picker" type="file" accept="image/jpeg,image/png" multiple hidden>
+
+  <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+    <button id="clear" type="button">Clear list</button>
+    <span id="count" class="hint" style="margin:0"></span>
+  </div>
+
+  <ul id="list"></ul>
+
+  <fieldset>
+    <legend>Page options</legend>
+    <label class="opt">Margin (px) <input id="margin" type="number" min="0" max="60" step="2" value="8" style="width:90px"></label>
+    <label class="opt">Grayscale + auto contrast <input id="gray" type="checkbox" checked></label>
+    <label class="opt">JPEG quality
+      <select id="quality">
+        <option value="0.75">Small file</option>
+        <option value="0.85" selected>Balanced</option>
+        <option value="0.95">High</option>
+      </select>
+    </label>
+    <label class="opt">File name <input id="fname" type="text" value="pokemon-cards-x4" style="width:56%"></label>
+  </fieldset>
+
+  <button id="go" class="primary" type="button" disabled>Generate PDF</button>
+  <progress id="bar" hidden></progress>
+  <div id="status"></div>
+  <div id="out"></div>
+  <p class="hint">Sorted A→Z with numbers treated as numbers, so <code>001.jpg … 150.jpg</code> keeps your set order.</p>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const PAGE_W = 480, PAGE_H = 800;                 // Xteink X4 panel: 480×800
+  const $ = id => document.getElementById(id);
+  const picker = $('picker'), drop = $('drop'), listEl = $('list'), bar = $('bar'),
+        statusEl = $('status'), outEl = $('out'), go = $('go'), countEl = $('count');
+
+  let items = [];                                    // [{name, file}]
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const isImg = f => /\.(jpe?g|png|webp)$/i.test(f.name);
+
+  /* ---------- queue ---------- */
+  function addFiles(fileList) {
+    const seen = new Set(items.map(i => i.name));
+    for (const f of fileList)
+      if (isImg(f) && !seen.has(f.name)) { seen.add(f.name); items.push({ name: f.name, file: f }); }
+    items.sort((a, b) => collator.compare(a.name, b.name));
+    render();
+  }
+
+  function render() {
+    listEl.replaceChildren();
+    items.forEach((it, i) => {
+      const li = document.createElement('li');
+      const n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1;
+      const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = it.name;
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'x'; x.textContent = '✕'; x.title = 'Remove';
+      x.onclick = () => { items.splice(i, 1); render(); };
+      li.append(n, nm, x);
+      listEl.append(li);
+    });
+    listEl.hidden = !items.length;
+    countEl.textContent = items.length ? `${items.length} card${items.length > 1 ? 's' : ''} queued` : '';
+    go.disabled = !items.length;
+  }
+
+  picker.addEventListener('change', e => { addFiles(e.target.files); picker.value = ''; });
+  drop.addEventListener('click', () => picker.click());
+  drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); picker.click(); } });
+  document.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('hot'); });
+  document.addEventListener('dragleave', () => drop.classList.remove('hot'));
+  document.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('hot'); addFiles(e.dataTransfer.files); });
+  $('clear').addEventListener('click', () => { items = []; render(); outEl.replaceChildren(); statusEl.textContent = ''; bar.hidden = true; });
+
+  /* ---------- image pipeline ---------- */
+  async function loadSource(file) {
+    if (window.createImageBitmap) {
+      try {
+        const bmp = await createImageBitmap(file);
+        return { el: bmp, w: bmp.width, h: bmp.height, release: () => bmp.close() };
+      } catch (_) { /* fall through to <img> */ }
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.src = url;
+    try { await img.decode(); }
+    catch { URL.revokeObjectURL(url); throw new Error(`Cannot decode ${file.name}`); }
+    return { el: img, w: img.naturalWidth, h: img.naturalHeight, release: () => URL.revokeObjectURL(url) };
+  }
+
+  function renderCard(src, opt) {
+    const boxW = Math.max(1, PAGE_W - 2 * opt.margin);
+    const boxH = Math.max(1, PAGE_H - 2 * opt.margin);
+    const s = Math.min(boxW / src.w, boxH / src.h);
+    const w = Math.max(1, Math.round(src.w * s));
+    const h = Math.max(1, Math.round(src.h * s));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);          // flattens any transparency
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(src.el, 0, 0, w, h);
+
+    if (opt.grayscale) {
+      const im = ctx.getImageData(0, 0, w, h);
+      grayAutoLevel(im.data, w * h, opt.autoLevel);
+      ctx.putImageData(im, 0, 0);
+    }
+    return { canvas, w, h };
+  }
+
+  function grayAutoLevel(d, n, stretch) {
+    const g = new Uint8Array(n), hist = new Uint32Array(256);
+    for (let i = 0, j = 0; j < n; i += 4, j++) {
+      const v = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;   // ~0.30/0.59/0.11 luma
+      g[j] = v; hist[v]++;
+    }
+    let lo = 0, hi = 255;
+    if (stretch) {
+      const cut = Math.max(1, Math.floor(n * 0.004));               // clip 0.4 % tails
+      let acc = 0;
+      for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > cut) { lo = v; break; } }
+      acc = 0;
+      for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > cut) { hi = v; break; } }
+      if (hi - lo < 16) { lo = 0; hi = 255; }
+    }
+    const k = 255 / (hi - lo);
+    for (let i = 0, j = 0; j < n; i += 4, j++) {
+      let v = Math.round((g[j] - lo) * k);
+      v = v < 0 ? 0 : v > 255 ? 255 : v;
+      d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+    }
+  }
+
+  /* ---------- PDF ---------- */
+  async function buildPDF(opt, onProgress) {
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit: 'px', format: [PAGE_W, PAGE_H], orientation: 'portrait',
+                            compress: true, hotfixes: ['px_scaling'] });
+    pdf.setProperties({ title: opt.title, subject: 'Pokémon card pages for Xteink X4',
+                        creator: 'X4 Card PDF Builder' });
+
+    for (let i = 0; i < items.length; i++) {
+      const src = await loadSource(items[i].file);
+      try {
+        const { canvas, w, h } = renderCard(src, opt);
+        const jpeg = canvas.toDataURL('image/jpeg', opt.quality);
+        canvas.width = canvas.height = 0;                          // free the pixels
+        if (i > 0) pdf.addPage([PAGE_W, PAGE_H], 'portrait');
+        pdf.addImage(jpeg, 'JPEG', (PAGE_W - w) / 2, (PAGE_H - h) / 2, w, h);
+      } finally { src.release(); }
+
+      onProgress(i + 1, items.length);
+      if (i % 3 === 2) await new Promise(r => setTimeout(r, 0));    // keep the UI alive
+    }
+    return pdf;
+  }
+
+  go.addEventListener('click', async () => {
+    if (!window.jspdf) { statusEl.textContent = 'jsPDF failed to load — reconnect and reload the page.'; return; }
+
+    const opt = {
+      margin: Math.min(60, Math.max(0, Number($('margin').value) || 0)),
+      grayscale: $('gray').checked,
+      autoLevel: true,
+      quality: parseFloat($('quality').value),
+      title: ($('fname').value || 'pokemon-cards-x4').trim()
+    };
+
+    go.disabled = true; outEl.replaceChildren();
+    bar.hidden = false; bar.max = items.length; bar.value = 0;
+    const t0 = performance.now();
+
+    try {
+      const pdf = await buildPDF(opt, (d, t) => {
+        bar.value = d; statusEl.textContent = `Building page ${d} / ${t}…`;
+      });
+      statusEl.textContent = 'Writing file…';
+      await new Promise(r => setTimeout(r, 20));
+
+      const blob = pdf.output('blob');
+      const name = (opt.title.replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|]+/g, '-') || 'pokemon-cards-x4') + '.pdf';
+      const url = URL.createObjectURL(blob);
+
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      a.textContent = `⬇ Save ${name} · ${items.length} pages · ${(blob.size / 1048576).toFixed(1)} MB`;
+      outEl.append(a);
+      a.click();
+      statusEl.textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(1)} s — check your Downloads folder.`;
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+    } catch (err) {
+      console.error(err);
+      statusEl.textContent = 'Failed: ' + (err && err.message ? err.message : err);
+    } finally {
+      bar.hidden = true;
+      go.disabled = !items.length;
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
